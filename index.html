@@ -841,18 +841,18 @@
                   class="w-16 bg-white border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-extrabold text-right tabular-nums-mono outline-none" />
                 <span class="text-xs font-bold text-slateInk-600">%</span>
               </div>
-            </div>
-
-            <!-- Treatment -->
-            <div class="bg-alabaster-100 p-2.5 rounded-xl border border-slate-200 flex items-center justify-between gap-2">
-              <div class="min-w-0">
-                <span class="text-xs font-extrabold text-slateInk-900 block">5. Treatment</span>
-                <span id="preview_treatment" class="text-[11px] font-bold tabular-nums-mono text-emeraldDeep-900">Rp 0</span>
-              </div>
-              <div class="flex items-center gap-1 shrink-0">
-                <input type="number" id="pct_treatment" min="0" max="100" value="5" oninput="window.recalcSalaryByPercent()"
-                  class="w-16 bg-white border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-extrabold text-right tabular-nums-mono outline-none" />
-                <span class="text-xs font-bold text-slateInk-600">%</span>
+          <!-- Logged-in Badge & Clear Chat Button inside Gemini Card -->
+          <div id="aiUserStatusBadge" class="hidden items-center gap-2">
+            <button type="button" onclick="window.clearAiChatHistory()"
+              class="text-[11px] font-bold text-rose-700 hover:bg-rose-50 border border-rose-200 px-2.5 py-1.5 rounded-xl transition cursor-pointer"
+              title="Hapus semua riwayat percakapan AI">
+              🗑️ Hapus Chat
+            </button>
+            <div class="flex items-center gap-2 bg-alabaster-100 border border-slate-200 rounded-xl px-3 py-1.5">
+              <span id="aiUserAvatar" class="w-6 h-6 rounded-full bg-emeraldDeep-900 text-white text-[11px] font-extrabold flex items-center justify-center overflow-hidden">U</span>
+              <div class="text-left">
+                <p id="aiUserName" class="text-[11px] font-extrabold text-slateInk-900 leading-tight">User</p>
+                <p id="aiUserEmail" class="text-[10px] text-slateInk-600 leading-tight">email@domain.com</p>
               </div>
             </div>
           </div>
@@ -982,7 +982,7 @@
 
         <button type="button" onclick="window.resetDemoData()"
           class="w-full py-2.5 px-4 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs flex items-center justify-center gap-2 transition mt-2 cursor-pointer">
-          <span>Reset ke Data Contoh Awal</span>
+          <span>Reset Semua Data ke Rp 0</span>
         </button>
       </div>
     </div>
@@ -1040,8 +1040,8 @@
     // =========================================================================
     // 1. CONSTANTS & STATE
     // =========================================================================
-    const STORAGE_KEY_BASE = 'wealthledger_finance_data_v4';
-    const STORAGE_KEY_USER = 'wealthledger_user_session_v4';
+    const STORAGE_KEY_BASE = 'wealthledger_state_v2';
+    const STORAGE_KEY_USER = 'wealthledger_user_session_v2';
 
     const SAVINGS_META = [
       { key: 'tabungan', label: 'Tabungan', desc: 'Simpanan masa depan & investasi' },
@@ -1065,9 +1065,9 @@
     let hideBalances = false;
     let calendarViewDate = new Date(2026, 10, 28); // November 2026
     let selectedCalendarDate = null;
-    let aiChatHistory = [];
     let isAiLoading = false;
-
+    let pendingResetConfirm = false;
+    let pendingClearChatConfirm = false;
     // =========================================================================
     // 2. CURRENCY & INPUT FORMATTING HELPERS
     // =========================================================================
@@ -1191,11 +1191,11 @@
 
       loadStateForCurrentUser();
       window.closeAccountModal();
-      window.renderAll();
 
-      if (aiChatHistory.length === 0) {
-        appendAiMessage('model', `Halo **${currentUser.name}**! Saya Asisten Keuangan AI Gemini Anda. Saya sudah membaca saldo Dompet Utama (${formatRupiah(appState.walletBalance, true)}), 5 Pos Tabungan, serta daftar Wishlist Anda. Pilih pertanyaan cepat di atas atau tulis pertanyaan apa saja!`);
+      if (!Array.isArray(appState.chatHistory) || appState.chatHistory.length === 0) {
+        appendAiMessage('assistant', `Halo **${currentUser.name}**! Saya Asisten Keuangan AI Gemini Anda. Seluruh riwayat chat kita akan tersimpan otomatis di browser Anda. Silakan mulai catat gaji/saldo atau pilih pertanyaan cepat di atas!`);
       }
+      window.renderAll();
       showToast(`Selamat datang, ${currentUser.name}! Chat AI Gemini siap digunakan.`, 'success');
     }
 
@@ -1209,7 +1209,6 @@
         if (firebaseAuth) await signOut(firebaseAuth);
       } catch (e) {}
       currentUser = null;
-      aiChatHistory = [];
       try {
         localStorage.removeItem(STORAGE_KEY_USER);
       } catch (e) {}
@@ -1378,10 +1377,10 @@ ${wishDetail}`;
       try {
         const replyText = await callGeminiApiWithFallback(promptText);
         removeTypingIndicator(typingId);
-        appendAiMessage('model', replyText);
+        appendAiMessage('assistant', replyText);
       } catch (err) {
         removeTypingIndicator(typingId);
-        appendAiMessage('model', generateSmartLocalFallbackReply(promptText));
+        appendAiMessage('assistant', generateSmartLocalFallbackReply(promptText));
       } finally {
         isAiLoading = false;
         if (sendBtn) sendBtn.disabled = false;
@@ -1392,7 +1391,8 @@ ${wishDetail}`;
       const apiKey = "";
       const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
 
-      const contentsPayload = aiChatHistory.slice(-6).map(msg => ({
+      const historyList = Array.isArray(appState.chatHistory) ? appState.chatHistory : [];
+      const contentsPayload = historyList.slice(-8).map(msg => ({
         role: msg.role === 'user' ? 'user' : 'model',
         parts: [{ text: msg.text }]
       }));
@@ -1438,155 +1438,73 @@ ${wishDetail}`;
     }
 
     function appendAiMessage(role, text) {
-      aiChatHistory.push({ role, text });
+      if (!Array.isArray(appState.chatHistory)) appState.chatHistory = [];
+      const normalizedRole = role === 'user' ? 'user' : 'assistant';
+      appState.chatHistory.push({
+        id: 'chat-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5),
+        role: normalizedRole,
+        text,
+        timestamp: formatExactTimestamp(new Date())
+      });
+      saveStateToStorage();
+      renderAiChatHistory();
+    }
+
+    function renderAiChatHistory() {
       const box = document.getElementById('aiChatMessages');
       if (!box) return;
+      const history = Array.isArray(appState.chatHistory) ? appState.chatHistory : [];
 
-      const wrapper = document.createElement('div');
-      wrapper.className = role === 'user' ? 'flex justify-end' : 'flex justify-start';
-      const formattedHtml = escapeHtml(text)
-        .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-        .replace(/\n/g, '<br>');
-
-      if (role === 'user') {
-        wrapper.innerHTML = `<div class="max-w-[82%] rounded-2xl rounded-br-sm bg-emeraldDeep-900 text-white px-3.5 py-2.5 shadow-2xs leading-relaxed">${formattedHtml}</div>`;
-      } else {
-        wrapper.innerHTML = `
-          <div class="max-w-[88%] rounded-2xl rounded-bl-sm bg-white border border-slate-200 text-slateInk-900 px-3.5 py-2.5 shadow-2xs leading-relaxed space-y-1">
-            <div class="text-[10px] font-extrabold text-emeraldDeep-800">✨ Gemini AI</div>
-            <div>${formattedHtml}</div>
-          </div>`;
+      if (history.length === 0) {
+        box.innerHTML = `<p class="text-xs text-slateInk-600 text-center py-8">Belum ada riwayat percakapan. Tanyakan apa saja tentang gaji, tabungan, atau wishlist Anda!</p>`;
+        return;
       }
-      box.appendChild(wrapper);
+
+      box.innerHTML = history.map(msg => {
+        const formattedHtml = escapeHtml(msg.text)
+          .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+          .replace(/\n/g, '<br>');
+        const timeTag = msg.timestamp ? `<span class="text-[9px] opacity-75 tabular-nums-mono">${escapeHtml(msg.timestamp)}</span>` : '';
+
+        if (msg.role === 'user') {
+          return `
+            <div class="flex justify-end">
+              <div class="max-w-[82%] rounded-2xl rounded-br-sm bg-emeraldDeep-900 text-white px-3.5 py-2.5 shadow-2xs leading-relaxed space-y-1">
+                <div>${formattedHtml}</div>
+                <div class="text-right">${timeTag}</div>
+              </div>
+            </div>
+          `;
+        }
+        return `
+          <div class="flex justify-start">
+            <div class="max-w-[88%] rounded-2xl rounded-bl-sm bg-white border border-slate-200 text-slateInk-900 px-3.5 py-2.5 shadow-2xs leading-relaxed space-y-1">
+              <div class="flex items-center justify-between gap-3">
+                <span class="text-[10px] font-extrabold text-emeraldDeep-800">✨ Gemini AI</span>
+                ${timeTag}
+              </div>
+              <div>${formattedHtml}</div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
       box.scrollTop = box.scrollHeight;
     }
 
-    function appendTypingIndicator() {
-      const box = document.getElementById('aiChatMessages');
-      const id = 'typing-' + Date.now();
-      const div = document.createElement('div');
-      div.id = id;
-      div.className = 'flex justify-start';
-      div.innerHTML = `
-        <div class="rounded-2xl bg-white border border-slate-200 px-3.5 py-2.5 flex items-center gap-1.5">
-          <span class="w-1.5 h-1.5 rounded-full bg-emeraldDeep-700 typing-dot"></span>
-          <span class="w-1.5 h-1.5 rounded-full bg-emeraldDeep-700 typing-dot"></span>
-          <span class="w-1.5 h-1.5 rounded-full bg-emeraldDeep-700 typing-dot"></span>
-        </div>`;
-      box.appendChild(div);
-      box.scrollTop = box.scrollHeight;
-      return id;
-    }
-
-    function removeTypingIndicator(id) {
-      document.getElementById(id)?.remove();
-    }
-
-    // =========================================================================
-    // 5. PERSISTENT STORAGE & REALISTIC INITIAL DATA
-    // =========================================================================
-    function getActiveStorageKey() {
-      return currentUser ? `${STORAGE_KEY_BASE}_${currentUser.uid}` : `${STORAGE_KEY_BASE}_guest`;
-    }
-
-    function getDefaultAppState() {
-      return {
-        walletBalance: 3850000,
-        savings: {
-          tabungan: 5200000,
-          darurat: 7500000,
-          skill: 1450000,
-          jalan: 2100000,
-          treatment: 850000
-        },
-        savingsTargets: {
-          tabungan: 10000000,
-          darurat: 15000000,
-          skill: 3000000,
-          jalan: 5000000,
-          treatment: 2000000
-        },
-        transactions: [
-          {
-            id: 'tx-seed-1',
-            type: 'income',
-            amount: 9000000,
-            category: 'Gaji Bulanan',
-            account: 'wallet',
-            date: '2026-11-25',
-            note: 'Gaji Bulanan November 2026',
-            createdAt: '25 Nov 2026, 09:15 WIB'
-          },
-          {
-            id: 'tx-seed-2',
-            type: 'expense',
-            amount: 240000,
-            category: 'Makan & Minum',
-            account: 'wallet',
-            date: '2026-11-26',
-            note: 'Belanja kebutuhan dapur & kopi mingguan',
-            createdAt: '26 Nov 2026, 13:40 WIB'
-          },
-          {
-            id: 'tx-seed-3',
-            type: 'expense',
-            amount: 350000,
-            category: 'Klinik/Kerja',
-            account: 'treatment',
-            date: '2026-11-27',
-            note: 'Perawatan facial & vitamin kulit bulanan',
-            createdAt: '27 Nov 2026, 16:20 WIB'
-          },
-          {
-            id: 'tx-seed-4',
-            type: 'expense',
-            amount: 185000,
-            category: 'Transportasi',
-            account: 'wallet',
-            date: '2026-11-28',
-            note: 'Isi ulang kartu transportasi & BBM',
-            createdAt: '28 Nov 2026, 08:45 WIB'
-          }
-        ],
-        wishlist: [
-          {
-            id: 'wish-1',
-            name: 'Sertifikasi Data Analytics & AI',
-            price: 1350000,
-            bucket: 'skill',
-            priority: 'Tinggi',
-            note: 'Upgrade portofolio karier tahun ini',
-            purchased: false
-          },
-          {
-            id: 'wish-2',
-            name: 'Liburan Akhir Tahun ke Yogyakarta',
-            price: 3500000,
-            bucket: 'jalan',
-            priority: 'Sedang',
-            note: 'Tiket kereta & akomodasi 3 hari 2 malam',
-            purchased: false
-          },
-          {
-            id: 'wish-3',
-            name: 'Paket Dental & Skin Rejuvenation',
-            price: 1200000,
-            bucket: 'treatment',
-            priority: 'Santai',
-            note: 'Perawatan akhir bulan',
-            purchased: false
-          }
-        ],
-        notifications: [
-          {
-            id: 'notif-seed-1',
-            title: 'Pemakaian Pos Tabungan',
-            message: 'Anda menggunakan Rp 350.000 dari pos "Treatment" untuk Klinik/Kerja.',
-            severity: 'warning',
-            timestamp: '27 Nov 2026, 16:20 WIB'
-          }
-        ]
-      };
+    window.clearAiChatHistory = function() {
+      if (!pendingClearChatConfirm) {
+        pendingClearChatConfirm = true;
+        showToast('Klik "Hapus Chat" sekali lagi untuk menghapus permanen riwayat percakapan AI.', 'warning');
+        setTimeout(() => { pendingClearChatConfirm = false; }, 4000);
+        return;
+      }
+      pendingClearChatConfirm = false;
+      appState.chatHistory = [];
+      saveStateToStorage();
+      renderAiChatHistory();
+      showToast('Riwayat chat AI Gemini berhasil dihapus.', 'info');
+    };
     }
 
     function loadSessionAndData() {
@@ -1630,19 +1548,71 @@ ${wishDetail}`;
     }
 
     // =========================================================================
-    // 6. SMART NOTIFICATIONS & HEALTH EVALUATION
+    // 5. PERSISTENT STORAGE & ZERO INITIAL BALANCE STATE
     // =========================================================================
-    function addSmartNotification(title, message, severity = 'warning') {
-      appState.notifications.unshift({
-        id: 'notif-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5),
-        title,
-        message,
-        severity,
-        timestamp: formatExactTimestamp(new Date())
-      });
-      if (appState.notifications.length > 50) appState.notifications.pop();
+    function getActiveStorageKey() {
+      return currentUser ? `${STORAGE_KEY_BASE}_${currentUser.uid}` : `${STORAGE_KEY_BASE}_guest`;
+    }
+
+    function getDefaultAppState() {
+      return {
+        walletBalance: 0,
+        savings: {
+          tabungan: 0,
+          darurat: 0,
+          skill: 0,
+          jalan: 0,
+          treatment: 0
+        },
+        savingsTargets: {
+          tabungan: 10000000,
+          darurat: 15000000,
+          skill: 3000000,
+          jalan: 5000000,
+          treatment: 2000000
+        },
+        transactions: [],
+        wishlist: [],
+        notifications: [],
+        chatHistory: []
+      };
+    }
+
+    function loadSessionAndData() {
+      try {
+        const savedUser = localStorage.getItem(STORAGE_KEY_USER);
+        if (savedUser) currentUser = JSON.parse(savedUser);
+      } catch (e) {
+        currentUser = null;
+      }
+      loadStateForCurrentUser();
+    }
+
+    function loadStateForCurrentUser() {
+      try {
+        const raw = localStorage.getItem(getActiveStorageKey());
+        if (raw) {
+          appState = JSON.parse(raw);
+          appState.walletBalance = Number(appState.walletBalance || 0);
+          appState.savings = Object.assign({ tabungan: 0, darurat: 0, skill: 0, jalan: 0, treatment: 0 }, appState.savings || {});
+          appState.savingsTargets = Object.assign({ tabungan: 10000000, darurat: 15000000, skill: 3000000, jalan: 5000000, treatment: 2000000 }, appState.savingsTargets || {});
+          appState.transactions = Array.isArray(appState.transactions) ? appState.transactions : [];
+          appState.wishlist = Array.isArray(appState.wishlist) ? appState.wishlist : [];
+          appState.notifications = Array.isArray(appState.notifications) ? appState.notifications : [];
+          appState.chatHistory = Array.isArray(appState.chatHistory) ? appState.chatHistory : [];
+          return;
+        }
+        const guestRaw = localStorage.getItem(`${STORAGE_KEY_BASE}_guest`);
+        if (currentUser && guestRaw) {
+          appState = JSON.parse(guestRaw);
+          appState.chatHistory = Array.isArray(appState.chatHistory) ? appState.chatHistory : [];
+          saveStateToStorage();
+          return;
+        }
+      } catch (e) {}
+
+      appState = getDefaultAppState();
       saveStateToStorage();
-      showToast(`${title}: ${message}`, severity === 'danger' ? 'danger' : 'warning');
     }
 
     function getMonthlyCashflowStats() {
@@ -2149,11 +2119,11 @@ ${wishDetail}`;
         try {
           const parsed = JSON.parse(e.target.result);
           if (parsed && parsed.savings && Array.isArray(parsed.transactions)) {
-            appState = parsed;
+            appState = Object.assign(getDefaultAppState(), parsed);
             saveStateToStorage();
             window.closeModalById('settingsModal');
             window.renderAll();
-            showToast('Data berhasil dipulihkan dari file backup!', 'success');
+            showToast('Data & riwayat chat berhasil dipulihkan dari file backup!', 'success');
           } else {
             showToast('Format file JSON tidak valid.', 'danger');
           }
@@ -2161,6 +2131,24 @@ ${wishDetail}`;
           showToast('Gagal membaca file JSON.', 'danger');
         }
       };
+      reader.readAsText(file);
+      event.target.value = '';
+    };
+
+    window.resetDemoData = function() {
+      if (!pendingResetConfirm) {
+        pendingResetConfirm = true;
+        showToast('Klik "Reset Semua Data ke Rp 0" sekali lagi untuk mengonfirmasi reset penuh.', 'warning');
+        setTimeout(() => { pendingResetConfirm = false; }, 4000);
+        return;
+      }
+      pendingResetConfirm = false;
+      appState = getDefaultAppState();
+      saveStateToStorage();
+      window.closeModalById('settingsModal');
+      window.renderAll();
+      showToast('Seluruh saldo, transaksi, wishlist, dan riwayat chat telah direset ke Rp 0.', 'info');
+    };
       reader.readAsText(file);
       event.target.value = '';
     };
@@ -2215,6 +2203,7 @@ ${wishDetail}`;
       renderNotifications();
       renderDailyCalendar();
       renderAnalyticsCharts();
+      renderAiChatHistory();
       updateAuthUI();
     };
 
@@ -2700,8 +2689,8 @@ ${wishDetail}`;
     // Boot Application cleanly
     updateHeaderDate();
     loadSessionAndData();
-    if (currentUser && aiChatHistory.length === 0) {
-      appendAiMessage('model', `Selamat datang kembali, **${currentUser.name}**! Saya Asisten Keuangan AI Gemini Anda. Silakan pilih pertanyaan cepat di atas atau tulis pertanyaan apa saja mengenai gaji, 5 pos tabungan, dan wishlist Anda.`);
+    if (currentUser && (!Array.isArray(appState.chatHistory) || appState.chatHistory.length === 0)) {
+      appendAiMessage('assistant', `Selamat datang kembali, **${currentUser.name}**! Seluruh riwayat chat kita tersimpan otomatis di browser Anda. Silakan mulai isi saldo/gaji dari Rp 0 atau tanyakan apa saja!`);
     }
     window.renderAll();
   </script>
